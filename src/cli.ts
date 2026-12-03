@@ -20,11 +20,11 @@ interface ParsedCliArgs {
 }
 
 const HELP_TEXT = `
-env-doctor — Runtime env validator + .env drift & secret auditor
+node-env-doctor — Runtime env validator + .env drift & secret auditor
 
 Usage:
-  env-doctor [dir] [options]
-  env-doctor sync [dir] [--dry-run]
+  node-env-doctor [dir] [options]
+  node-env-doctor sync [dir] [--dry-run]
   envdoc [dir] [options]
 
 Options:

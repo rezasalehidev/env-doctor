@@ -1,5 +1,5 @@
 {
-  "name": "env-doctor",
+  "name": "node-env-doctor",
   "version": "0.1.0",
   "description": "Type-safe runtime environment validator + AST-powered .env drift, secret leak, and .env.example sync CLI for Node.js, Next.js, and TypeScript.",
   "keywords": [
@@ -34,7 +34,7 @@
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "bin": {
-    "env-doctor": "./dist/cli.cjs",
+    "node-env-doctor": "./dist/cli.cjs",
     "envdoc": "./dist/cli.cjs"
   },
   "exports": {

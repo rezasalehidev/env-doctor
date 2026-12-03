@@ -123,7 +123,7 @@ export function auditEnvProject(options: AuditProjectOptions): EnvAuditReport {
           line: ref.line,
           snippet: ref.snippet,
           message: `"${key}" is used in code but missing from .env.example.`,
-          recommendation: `Document ${key}= in .env.example (or run \`env-doctor sync\`).`,
+          recommendation: `Document ${key}= in .env.example (or run \`node-env-doctor sync\`).`,
         });
       }
     }
@@ -216,7 +216,7 @@ export function auditEnvProject(options: AuditProjectOptions): EnvAuditReport {
           snippet: `${key}=***`,
           message: `.env contains a sensitive credential ("${key}") while .gitignore does not ignore .env.`,
           recommendation:
-            'Run `env-doctor --fix` immediately to add .env to .gitignore.',
+            'Run `node-env-doctor --fix` immediately to add .env to .gitignore.',
         });
       }
     }

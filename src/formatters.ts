@@ -35,7 +35,7 @@ export function formatAuditPretty(
   useColor: boolean = true
 ): string {
   const { findings, summary } = report;
-  const header = colorize('env-doctor', ANSI.bold, useColor);
+  const header = colorize('node-env-doctor', ANSI.bold, useColor);
 
   const lines: string[] = [
     '',

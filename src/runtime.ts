@@ -41,7 +41,7 @@ export class EnvValidationError extends Error {
     const details = issues
       .map((issue) => `  - ${issue.key}: ${issue.message}`)
       .join('\n');
-    super(`env-doctor: Invalid environment configuration:\n${details}`);
+    super(`node-env-doctor: Invalid environment configuration:\n${details}`);
     this.name = 'EnvValidationError';
     this.issues = issues;
   }

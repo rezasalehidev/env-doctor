@@ -1,22 +1,22 @@
-# env-doctor
+# node-env-doctor
 
-[![npm version](https://img.shields.io/npm/v/env-doctor.svg)](https://www.npmjs.com/package/env-doctor)
-[![license](https://img.shields.io/npm/l/env-doctor.svg)](./LICENSE)
-[![node](https://img.shields.io/node/v/env-doctor.svg)](https://nodejs.org)
+[![npm version](https://img.shields.io/npm/v/node-env-doctor.svg)](https://www.npmjs.com/package/node-env-doctor)
+[![license](https://img.shields.io/npm/l/node-env-doctor.svg)](./LICENSE)
+[![node](https://img.shields.io/node/v/node-env-doctor.svg)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178c6.svg)](https://www.typescriptlang.org/)
 
 **Type-safe runtime environment validator + AST-powered `.env` drift, secret leak, and `.env.example` sync CLI for Node.js, Next.js, Vite, and TypeScript.**
 
-Stop shipping services that boot fine locally and crash in production because someone added `process.env.STRIPE_WEBHOOK_SECRET` without updating `.env.example` or deployment config. `env-doctor` solves both halves of environment management in one lightweight package:
+Stop shipping services that boot fine locally and crash in production because someone added `process.env.STRIPE_WEBHOOK_SECRET` without updating `.env.example` or deployment config. `node-env-doctor` solves both halves of environment management in one lightweight package:
 
 1. **Runtime (`defineEnv` + `env.*`)**: Zero-dependency schema validation on boot, strict TypeScript type inference, immutable `Object.freeze()` config, and automatic secret masking via `getSafeEnvSummary()`.
-2. **CLI (`env-doctor` / `envdoc`)**: Uses the TypeScript AST to find every `process.env.*` and `import.meta.env.*` (including destructuring!), checks drift against `.env` & `.env.example`, flags leaked secrets & missing `.gitignore` rules, and generates/updates `.env.example` automatically via `env-doctor sync`.
+2. **CLI (`node-env-doctor` / `envdoc`)**: Uses the TypeScript AST to find every `process.env.*` and `import.meta.env.*` (including destructuring!), checks drift against `.env` & `.env.example`, flags leaked secrets & missing `.gitignore` rules, and generates/updates `.env.example` automatically via `node-env-doctor sync`.
 
 ---
 
 ## Table of Contents
 
-- [Why env-doctor?](#why-env-doctor)
+- [Why node-env-doctor?](#why-node-env-doctor)
 - [How It Works](#how-it-works)
 - [Requirements](#requirements)
 - [Installation](#installation)
@@ -34,12 +34,12 @@ Stop shipping services that boot fine locally and crash in production because so
 
 ---
 
-## Why env-doctor?
+## Why node-env-doctor?
 
-| Problem | How `env-doctor` Solves It |
+| Problem | How `node-env-doctor` Solves It |
 | :--- | :--- |
 | Service boots and crashes hours later on `undefined` env var | `defineEnv()` validates all variables at startup and reports every missing/invalid key together |
-| Developers forget to update `.env.example` after adding `process.env.NEW_KEY` | AST scanner detects undeclared keys (`ENV001`) and `env-doctor sync` adds them automatically |
+| Developers forget to update `.env.example` after adding `process.env.NEW_KEY` | AST scanner detects undeclared keys (`ENV001`) and `node-env-doctor sync` adds them automatically |
 | Secrets accidentally printed when logging startup config | `env.secret()` + `getSafeEnvSummary()` masks sensitive values (`sk***9a`) |
 | `.env` files accidentally committed to git | Checks `.gitignore` (`ENV005`) and fixes it in one command (`--fix`) |
 | Secret names exposed in frontend bundles (`NEXT_PUBLIC_*`, `VITE_*`) | `ENV006` catches client-prefixed secret names before deploy |
@@ -51,7 +51,7 @@ Stop shipping services that boot fine locally and crash in production because so
 ```text
    Runtime (Boot)                                 CLI (Local & CI)
    ┌─────────────────────────────────┐            ┌──────────────────────────────────────┐
-   │ defineEnv(schema, options)      │            │ env-doctor [dir]  /  env-doctor sync │
+   │ defineEnv(schema, options)      │            │ node-env-doctor [dir] / sync         │
    │ • Optional .env loading         │            │ • TS/JS AST scan (process.env,       │
    │ • Validates & coerces types     │            │   import.meta.env, destructuring)     │
    │ • Freezes config & masks secrets│            │ • Drift check (.env vs .env.example)  │
@@ -72,21 +72,21 @@ Stop shipping services that boot fine locally and crash in production because so
 
 ```bash
 # pnpm (recommended)
-pnpm add env-doctor
+pnpm add node-env-doctor
 
 # npm
-npm install env-doctor
+npm install node-env-doctor
 
 # yarn
-yarn add env-doctor
+yarn add node-env-doctor
 ```
 
 Or run the CLI on demand without installing:
 
 ```bash
-pnpm dlx env-doctor
+pnpm dlx node-env-doctor
 # or
-npx env-doctor
+npx node-env-doctor
 ```
 
 ---
@@ -96,7 +96,7 @@ npx env-doctor
 Create `src/config/env.ts` and import it at app startup:
 
 ```ts
-import { defineEnv, env, getSafeEnvSummary } from 'env-doctor';
+import { defineEnv, env, getSafeEnvSummary } from 'node-env-doctor';
 
 const envSchema = {
   NODE_ENV: env.enum(['development', 'production', 'test'], {
@@ -123,7 +123,7 @@ console.log('Boot config:', getSafeEnvSummary(envSchema, config));
 If `DATABASE_URL` or `JWT_SECRET` is invalid/missing, `defineEnv` throws `EnvValidationError` listing **all** issues at once:
 
 ```text
-EnvValidationError: env-doctor: Invalid environment configuration:
+EnvValidationError: node-env-doctor: Invalid environment configuration:
   - DATABASE_URL: Missing required url variable
   - JWT_SECRET: Secret must be at least 32 characters
 ```
@@ -135,7 +135,7 @@ EnvValidationError: env-doctor: Invalid environment configuration:
 ### 1. Audit your repository for drift & leaks
 
 ```bash
-pnpm exec env-doctor
+pnpm exec node-env-doctor
 # Short alias:
 pnpm exec envdoc
 ```
@@ -146,16 +146,16 @@ Finds every `process.env.FOO`, `process.env['FOO']`, `import.meta.env.VITE_FOO`,
 
 ```bash
 # Preview keys that would be added:
-pnpm exec env-doctor sync --dry-run
+pnpm exec node-env-doctor sync --dry-run
 
 # Write new keys to .env.example (preserves existing entries & comments):
-pnpm exec env-doctor sync
+pnpm exec node-env-doctor sync
 ```
 
 ### 3. Fix missing `.gitignore` rules
 
 ```bash
-pnpm exec env-doctor --fix
+pnpm exec node-env-doctor --fix
 ```
 
 ### Add scripts to `package.json`
@@ -163,8 +163,8 @@ pnpm exec env-doctor --fix
 ```json
 {
   "scripts": {
-    "env:check": "env-doctor . --fail-on high",
-    "env:sync": "env-doctor sync"
+    "env:check": "node-env-doctor . --fail-on high",
+    "env:sync": "node-env-doctor sync"
   }
 }
 ```
@@ -174,7 +174,7 @@ pnpm exec env-doctor --fix
 ## Sample Terminal Output
 
 ```text
-env-doctor  (6 code keys | 4 .env.example | 5 .env)
+node-env-doctor  (6 code keys | 4 .env.example | 5 .env)
 ────────────────────────────────────────────────────────────────
 Scanned 24 source files in 18ms
 Env Health Score: 75/100 (Grade C)
@@ -183,7 +183,7 @@ Findings: 3 total (0 critical, 2 high, 0 medium, 1 low)
   1. [HIGH] ENV001 Environment Variable Missing from .env.example
      Location: src/services/stripe.ts:7
      Issue:    "STRIPE_WEBHOOK_SECRET" is used in code but missing from .env.example.
-     Fix:      Document STRIPE_WEBHOOK_SECRET= in .env.example (or run `env-doctor sync`).
+     Fix:      Document STRIPE_WEBHOOK_SECRET= in .env.example (or run `node-env-doctor sync`).
 
   2. [HIGH] ENV005 .gitignore Missing .env Exclusion Rules (auto-fixable)
      Location: .gitignore:1
@@ -226,11 +226,11 @@ const schema = {
 
 | Rule ID | Severity | What It Checks | Remediation |
 | :--- | :--- | :--- | :--- |
-| `ENV001` | `high` | Variable referenced in code (`process.env.*` / `import.meta.env.*`) is missing from `.env.example`. | `env-doctor sync` |
+| `ENV001` | `high` | Variable referenced in code (`process.env.*` / `import.meta.env.*`) is missing from `.env.example`. | `node-env-doctor sync` |
 | `ENV002` | `medium` | Variable listed in `.env.example` is missing from local `.env`. | Add key to `.env` |
 | `ENV003` | `low` | Unused variable declared in `.env.example` but never referenced in code. | Clean up `.env.example` |
 | `ENV004` | `critical` | Real secret/token pattern detected inside `.env.example` or inside an unignored `.env`. | Rotate key / ignore `.env` |
-| `ENV005` | `high` | `.gitignore` does not exclude `.env` / `.env*.local` files. | `env-doctor --fix` |
+| `ENV005` | `high` | `.gitignore` does not exclude `.env` / `.env*.local` files. | `node-env-doctor --fix` |
 | `ENV006` | `medium` | Secret-named variable (`SECRET`, `PASSWORD`, `PRIVATE`, `SERVICE_ROLE`) uses a public client prefix (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`). | Remove public prefix |
 
 ---
@@ -241,7 +241,7 @@ const schema = {
 Import `config` from `src/config/env.ts` as the very first line of `src/index.ts` so the process fails fast before opening ports or DB pools.
 
 ### Next.js / Vite
-- Run `pnpm exec env-doctor` in CI to catch `NEXT_PUBLIC_*` / `VITE_*` variables accidentally named `*_SECRET` or `*_PRIVATE_KEY` (`ENV006`), plus any `import.meta.env.*` drift (`ENV001`).
+- Run `pnpm exec node-env-doctor` in CI to catch `NEXT_PUBLIC_*` / `VITE_*` variables accidentally named `*_SECRET` or `*_PRIVATE_KEY` (`ENV006`), plus any `import.meta.env.*` drift (`ENV001`).
 
 ### Unit Tests (Custom `source`)
 Pass a mock `source` object to `defineEnv` so tests never mutate `process.env`:
@@ -272,7 +272,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pnpm dlx env-doctor . --fail-on high
+      - run: pnpm dlx node-env-doctor . --fail-on high
 ```
 
 ---
