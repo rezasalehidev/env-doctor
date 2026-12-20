@@ -1,4 +1,4 @@
-import { loadDotEnv } from './dotenv.js';
+import { loadDotEnv, loadDotEnvChain } from './dotenv.js';
 import type {
   DefineEnvOptions,
   EnvFieldSchema,
@@ -30,8 +30,40 @@ export interface SecretFieldOptions {
   default?: string;
 }
 
+export interface ListFieldOptions {
+  separator?: string;
+  min?: number;
+  max?: number;
+  unique?: boolean;
+  trim?: boolean;
+  allowEmptyItems?: boolean;
+  default?: readonly string[];
+}
+
+export interface DurationFieldOptions {
+  min?: number;
+  max?: number;
+  default?: number;
+}
+
+export interface CustomFieldOptions<T> {
+  kind?: string;
+  isSecret?: boolean;
+  default?: T;
+}
+
 const TRUE_VALUES = new Set(['true', '1', 'yes', 'on']);
 const FALSE_VALUES = new Set(['false', '0', 'no', 'off']);
+
+const DURATION_PATTERN = /^(\d+(?:\.\d+)?)\s*(ms|s|m|h|d|w)?$/i;
+const DURATION_MULTIPLIERS_MS: Record<string, number> = {
+  ms: 1,
+  s: 1000,
+  m: 60_000,
+  h: 3_600_000,
+  d: 86_400_000,
+  w: 604_800_000,
+};
 
 /** Error thrown when `defineEnv()` detects missing or invalid environment variables. */
 export class EnvValidationError extends Error {
@@ -47,17 +79,47 @@ export class EnvValidationError extends Error {
   }
 }
 
-function createField<T>(config: {
+interface FieldConfig<T> {
   kind: string;
   isOptional?: boolean;
   isSecret?: boolean;
   hasDefault?: boolean;
   defaultValue?: T;
   parser: (raw: string, key: string) => FieldParseResult<T>;
-}): EnvFieldSchema<T> {
+  parseOverride?: (
+    rawValue: string | undefined,
+    key: string
+  ) => FieldParseResult<T>;
+}
+
+function createField<T>(config: FieldConfig<T>): EnvFieldSchema<T> {
   const isOptional = config.isOptional ?? false;
   const isSecret = config.isSecret ?? false;
   const hasDefault = config.hasDefault ?? false;
+
+  const parse = (
+    rawValue: string | undefined,
+    key: string
+  ): FieldParseResult<T> => {
+    if (config.parseOverride) {
+      return config.parseOverride(rawValue, key);
+    }
+
+    const normalized =
+      rawValue !== undefined && rawValue.length === 0 ? undefined : rawValue;
+
+    if (normalized === undefined) {
+      if (hasDefault) {
+        return { ok: true, value: config.defaultValue as T };
+      }
+      if (isOptional) {
+        return { ok: true, value: undefined as T };
+      }
+      return { ok: false, error: `Missing required ${config.kind} variable` };
+    }
+
+    return config.parser(normalized, key);
+  };
 
   return {
     kind: config.kind,
@@ -65,25 +127,11 @@ function createField<T>(config: {
     isSecret,
     hasDefault,
     defaultValue: config.defaultValue,
-    parse(rawValue: string | undefined, key: string): FieldParseResult<T> {
-      const normalized =
-        rawValue !== undefined && rawValue.length === 0 ? undefined : rawValue;
-
-      if (normalized === undefined) {
-        if (hasDefault) {
-          return { ok: true, value: config.defaultValue as T };
-        }
-        if (isOptional) {
-          return { ok: true, value: undefined as T };
-        }
-        return { ok: false, error: `Missing required ${config.kind} variable` };
-      }
-
-      return config.parser(normalized, key);
-    },
+    parse,
     optional(): EnvFieldSchema<T | undefined> {
       return createField<T | undefined>({
-        ...config,
+        kind: config.kind,
+        isSecret,
         isOptional: true,
         hasDefault: false,
         defaultValue: undefined,
@@ -94,7 +142,8 @@ function createField<T>(config: {
       value: Exclude<T, undefined>
     ): EnvFieldSchema<Exclude<T, undefined>> {
       return createField<Exclude<T, undefined>>({
-        ...config,
+        kind: config.kind,
+        isSecret,
         isOptional: false,
         hasDefault: true,
         defaultValue: value,
@@ -102,6 +151,74 @@ function createField<T>(config: {
           raw: string,
           key: string
         ) => FieldParseResult<Exclude<T, undefined>>,
+      });
+    },
+    refine(
+      predicate: (value: T) => boolean,
+      message: string
+    ): EnvFieldSchema<T> {
+      const refinedParser = (raw: string, key: string): FieldParseResult<T> => {
+        const res = config.parser(raw, key);
+        if (!res.ok) return res;
+        return predicate(res.value) ? res : { ok: false, error: message };
+      };
+      const parseOverride =
+        isOptional || hasDefault || config.parseOverride
+          ? (rawValue: string | undefined, key: string): FieldParseResult<T> => {
+              const res = parse(rawValue, key);
+              if (!res.ok) return res;
+              return predicate(res.value) ? res : { ok: false, error: message };
+            }
+          : undefined;
+
+      return createField<T>({
+        kind: config.kind,
+        isOptional,
+        isSecret,
+        hasDefault,
+        defaultValue: config.defaultValue,
+        parser: refinedParser,
+        parseOverride,
+      });
+    },
+    transform<TOut>(
+      mapper: (value: T, key: string) => TOut
+    ): EnvFieldSchema<TOut> {
+      const applyMapper = (
+        res: FieldParseResult<T>,
+        key: string
+      ): FieldParseResult<TOut> => {
+        if (!res.ok) return res;
+        try {
+          return { ok: true, value: mapper(res.value, key) };
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Transform failed',
+          };
+        }
+      };
+
+      const mappedParser = (
+        raw: string,
+        key: string
+      ): FieldParseResult<TOut> => applyMapper(config.parser(raw, key), key);
+
+      const parseOverride =
+        isOptional || hasDefault || config.parseOverride
+          ? (
+              rawValue: string | undefined,
+              key: string
+            ): FieldParseResult<TOut> => applyMapper(parse(rawValue, key), key)
+          : undefined;
+
+      return createField<TOut>({
+        kind: config.kind,
+        isOptional: false,
+        isSecret,
+        hasDefault: false,
+        parser: mappedParser,
+        parseOverride,
       });
     },
   };
@@ -267,6 +384,84 @@ export const env = {
       },
     });
   },
+
+  list(options: ListFieldOptions = {}): EnvFieldSchema<readonly string[]> {
+    const separator = options.separator ?? ',';
+    const shouldTrim = options.trim ?? true;
+    const allowEmptyItems = options.allowEmptyItems ?? false;
+
+    return createField<readonly string[]>({
+      kind: 'list',
+      hasDefault: options.default !== undefined,
+      defaultValue: options.default
+        ? Object.freeze([...options.default])
+        : undefined,
+      parser(raw) {
+        const parts = raw.split(separator).map((item) => (shouldTrim ? item.trim() : item));
+        const items = allowEmptyItems
+          ? parts
+          : parts.filter((item) => item.length > 0);
+
+        if (options.min !== undefined && items.length < options.min) {
+          return {
+            ok: false,
+            error: `Expected at least ${options.min} item(s), got ${items.length}`,
+          };
+        }
+        if (options.max !== undefined && items.length > options.max) {
+          return {
+            ok: false,
+            error: `Expected at most ${options.max} item(s), got ${items.length}`,
+          };
+        }
+        if (options.unique && new Set(items).size !== items.length) {
+          return { ok: false, error: 'List items must be unique' };
+        }
+        return { ok: true, value: Object.freeze(items) };
+      },
+    });
+  },
+
+  duration(options: DurationFieldOptions = {}): EnvFieldSchema<number> {
+    return createField<number>({
+      kind: 'duration',
+      hasDefault: options.default !== undefined,
+      defaultValue: options.default,
+      parser(raw) {
+        const match = DURATION_PATTERN.exec(raw.trim());
+        if (!match) {
+          return { ok: false, error: `Invalid duration "${raw}"` };
+        }
+        const amount = Number(match[1]);
+        const unit = (match[2] ?? 'ms').toLowerCase();
+        const multiplier = DURATION_MULTIPLIERS_MS[unit];
+        if (multiplier === undefined || !Number.isFinite(amount)) {
+          return { ok: false, error: `Invalid duration "${raw}"` };
+        }
+        const ms = amount * multiplier;
+        if (options.min !== undefined && ms < options.min) {
+          return { ok: false, error: `Duration must be >= ${options.min}ms` };
+        }
+        if (options.max !== undefined && ms > options.max) {
+          return { ok: false, error: `Duration must be <= ${options.max}ms` };
+        }
+        return { ok: true, value: ms };
+      },
+    });
+  },
+
+  custom<T>(
+    parser: (raw: string, key: string) => FieldParseResult<T>,
+    options: CustomFieldOptions<T> = {}
+  ): EnvFieldSchema<T> {
+    return createField<T>({
+      kind: options.kind ?? 'custom',
+      isSecret: options.isSecret ?? false,
+      hasDefault: options.default !== undefined,
+      defaultValue: options.default,
+      parser,
+    });
+  },
 };
 
 /** Masks a sensitive value safely for startup logs and diagnostics. */
@@ -306,7 +501,14 @@ export function defineEnv<
   schema: TSchema,
   options: DefineEnvOptions = {}
 ): InferEnvSchema<TSchema> {
-  if (options.loadDotEnv) {
+  if (options.envCascade) {
+    const cascadeOpts =
+      typeof options.envCascade === 'object' ? options.envCascade : {};
+    loadDotEnvChain({
+      ...cascadeOpts,
+      target: cascadeOpts.target ?? options.source,
+    });
+  } else if (options.loadDotEnv) {
     loadDotEnv({
       path: typeof options.loadDotEnv === 'string' ? options.loadDotEnv : '.env',
       target: options.source,

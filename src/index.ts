@@ -2,13 +2,37 @@ export { scanCodeEnvReferences } from './astScanner.js';
 export {
   applyEnvFixes,
   auditEnvProject,
+  diffEnvFiles,
   exceedsFailThreshold,
+  loadAuditConfig,
   syncEnvExample,
 } from './auditor.js';
-export type { AuditProjectOptions } from './auditor.js';
-export { loadDotEnv, parseDotEnv } from './dotenv.js';
-export type { LoadDotEnvOptions } from './dotenv.js';
-export { formatAuditJson, formatAuditPretty } from './formatters.js';
+export type {
+  AuditProjectOptions,
+  DiffEnvFilesOptions,
+  SyncEnvExampleOptions,
+} from './auditor.js';
+export {
+  loadDotEnv,
+  loadDotEnvChain,
+  parseDotEnv,
+  parseDotEnvEntries,
+} from './dotenv.js';
+export type {
+  DotEnvChainResult,
+  DotEnvDuplicate,
+  DotEnvEntry,
+  DotEnvParseDetails,
+  LoadDotEnvOptions,
+  ParseDotEnvOptions,
+} from './dotenv.js';
+export {
+  formatAuditGithub,
+  formatAuditJson,
+  formatAuditPretty,
+  formatDiffJson,
+  formatDiffPretty,
+} from './formatters.js';
 export {
   defineEnv,
   env,
@@ -17,6 +41,9 @@ export {
   maskSecretValue,
 } from './runtime.js';
 export type {
+  CustomFieldOptions,
+  DurationFieldOptions,
+  ListFieldOptions,
   NumberFieldOptions,
   SecretFieldOptions,
   StringFieldOptions,
@@ -29,11 +56,17 @@ export type {
   EnvAuditFinding,
   EnvAuditReport,
   EnvCodeReference,
+  EnvCodeSource,
+  EnvDiffChange,
+  EnvDiffReport,
+  EnvDoctorConfig,
   EnvFieldSchema,
   EnvSyncResult,
   FailThreshold,
   FieldParseResult,
   InferEnvSchema,
+  LoadDotEnvChainOptions,
   OutputFormat,
   Severity,
 } from './types.js';
+export { VERSION } from './version.js';

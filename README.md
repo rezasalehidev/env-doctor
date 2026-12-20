@@ -5,12 +5,12 @@
 [![node](https://img.shields.io/node/v/node-env-doctor.svg)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-Strict-3178c6.svg)](https://www.typescriptlang.org/)
 
-**Type-safe runtime environment validator + AST-powered `.env` drift, secret leak, and `.env.example` sync CLI for Node.js, Next.js, Vite, and TypeScript.**
+**Type-safe runtime environment validator + AST-powered `.env` drift, secret leak, diff, and `.env.example` sync CLI for Node.js, Next.js, Vite, and TypeScript.**
 
 Stop shipping services that boot fine locally and crash in production because someone added `process.env.STRIPE_WEBHOOK_SECRET` without updating `.env.example` or deployment config. `node-env-doctor` solves both halves of environment management in one lightweight package:
 
-1. **Runtime (`defineEnv` + `env.*`)**: Zero-dependency schema validation on boot, strict TypeScript type inference, immutable `Object.freeze()` config, and automatic secret masking via `getSafeEnvSummary()`.
-2. **CLI (`node-env-doctor` / `envdoc`)**: Uses the TypeScript AST to find every `process.env.*` and `import.meta.env.*` (including destructuring!), checks drift against `.env` & `.env.example`, flags leaked secrets & missing `.gitignore` rules, and generates/updates `.env.example` automatically via `node-env-doctor sync`.
+1. **Runtime (`defineEnv` + `env.*`)**: Zero-dependency schema validation on boot, strict TypeScript type inference, `.refine()` / `.transform()` combinators, layered `.env` cascade + `${VAR}` expansion, immutable `Object.freeze()` config, and automatic secret masking via `getSafeEnvSummary()`.
+2. **CLI (`node-env-doctor` / `envdoc`)**: Uses the TypeScript AST to find every `process.env.*`, `import.meta.env.*`, and `defineEnv({ ... })` reference, checks drift against `.env` & `.env.example`, catches duplicate/empty keys & leaked secrets, diffs env files safely, and syncs `.env.example` automatically via `node-env-doctor sync`.
 
 ---
 
@@ -21,10 +21,12 @@ Stop shipping services that boot fine locally and crash in production because so
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Runtime Quick Start (`defineEnv`)](#runtime-quick-start-defineenv)
-- [CLI Quick Start (Audit & Sync)](#cli-quick-start-audit--sync)
+- [CLI Quick Start (Audit, Sync & Diff)](#cli-quick-start-audit-sync--diff)
 - [Sample Terminal Output](#sample-terminal-output)
 - [Runtime Validator Reference](#runtime-validator-reference)
+- [Layered `.env` Cascade & Variable Expansion](#layered-env-cascade--variable-expansion)
 - [Built-in Audit Rules](#built-in-audit-rules)
+- [Configuration File (`.envdoctorrc.json`)](#configuration-file-envdoctorrcjson)
 - [Framework Recipes](#framework-recipes)
 - [CI/CD Integration](#cicd-integration)
 - [Programmatic API](#programmatic-api)
@@ -39,9 +41,10 @@ Stop shipping services that boot fine locally and crash in production because so
 | Problem | How `node-env-doctor` Solves It |
 | :--- | :--- |
 | Service boots and crashes hours later on `undefined` env var | `defineEnv()` validates all variables at startup and reports every missing/invalid key together |
-| Developers forget to update `.env.example` after adding `process.env.NEW_KEY` | AST scanner detects undeclared keys (`ENV001`) and `node-env-doctor sync` adds them automatically |
-| Secrets accidentally printed when logging startup config | `env.secret()` + `getSafeEnvSummary()` masks sensitive values (`sk***9a`) |
+| Developers forget to update `.env.example` after adding `process.env.NEW_KEY` or `defineEnv` keys | AST scanner detects undeclared keys (`ENV001`) and `node-env-doctor sync` adds them automatically |
+| Secrets accidentally printed when logging startup config or diffing environments | `env.secret()` + `getSafeEnvSummary()` + `diff` mask sensitive values (`sk***9a`) |
 | `.env` files accidentally committed to git | Checks `.gitignore` (`ENV005`) and fixes it in one command (`--fix`) |
+| Duplicate or empty `.env` keys silently break local runs | `ENV007` flags duplicate assignments and `ENV008` flags empty `.env` values |
 | Secret names exposed in frontend bundles (`NEXT_PUBLIC_*`, `VITE_*`) | `ENV006` catches client-prefixed secret names before deploy |
 
 ---
@@ -50,13 +53,13 @@ Stop shipping services that boot fine locally and crash in production because so
 
 ```text
    Runtime (Boot)                                 CLI (Local & CI)
-   ┌─────────────────────────────────┐            ┌──────────────────────────────────────┐
-   │ defineEnv(schema, options)      │            │ node-env-doctor [dir] / sync         │
-   │ • Optional .env loading         │            │ • TS/JS AST scan (process.env,       │
-   │ • Validates & coerces types     │            │   import.meta.env, destructuring)     │
-   │ • Freezes config & masks secrets│            │ • Drift check (.env vs .env.example)  │
-   └─────────────────────────────────┘            │ • Secret leak & .gitignore checks    │
-                                                  └──────────────────────────────────────┘
+   ┌─────────────────────────────────┐            ┌───────────────────────────────────────────┐
+   │ defineEnv(schema, options)      │            │ node-env-doctor [dir] / sync / diff       │
+   │ • Optional .env / cascade load  │            │ • TS/JS AST scan (process.env,            │
+   │ • Validates, refines & coerces  │            │   import.meta.env, defineEnv schemas)     │
+   │ • Freezes config & masks secrets│            │ • Drift, duplicate, empty & leak checks   │
+   └─────────────────────────────────┘            │ • Masked file diff & GitHub annotations   │
+                                                  └───────────────────────────────────────────┘
 ```
 
 ---
@@ -106,6 +109,8 @@ const envSchema = {
   ENABLE_METRICS: env.bool({ default: false }),
   DATABASE_URL: env.url({ protocols: ['postgres:', 'postgresql:'] }),
   JWT_SECRET: env.secret({ min: 32 }),
+  CORS_ORIGINS: env.list({ unique: true, default: ['http://localhost:3000'] }),
+  REQUEST_TIMEOUT_MS: env.duration({ min: 100, default: 5000 }),
   SENTRY_DSN: env.url().optional(),
   FEATURE_FLAGS: env.json<{ betaBilling: boolean }>().default({
     betaBilling: false,
@@ -113,7 +118,7 @@ const envSchema = {
 };
 
 export const config = defineEnv(envSchema, {
-  loadDotEnv: true, // Loads .env automatically if present (won't overwrite real process.env)
+  loadDotEnv: true, // Or `envCascade: true` for .env -> .env.<NODE_ENV> -> .env.local
 });
 
 // Safe to log on startup — JWT_SECRET prints masked (e.g. "ab***yz")
@@ -130,7 +135,7 @@ EnvValidationError: node-env-doctor: Invalid environment configuration:
 
 ---
 
-## CLI Quick Start (Audit & Sync)
+## CLI Quick Start (Audit, Sync & Diff)
 
 ### 1. Audit your repository for drift & leaks
 
@@ -140,9 +145,18 @@ pnpm exec node-env-doctor
 pnpm exec envdoc
 ```
 
+Useful audit flags:
+
+```bash
+node-env-doctor . --format json
+node-env-doctor . --format github --fail-on high
+node-env-doctor . --ignore-key LEGACY_TOKEN --ignore-rule ENV003
+node-env-doctor --version
+```
+
 ### 2. Sync `.env.example` automatically from code
 
-Finds every `process.env.FOO`, `process.env['FOO']`, `import.meta.env.VITE_FOO`, and `const { FOO } = process.env` across your codebase:
+Finds every `process.env.FOO`, `process.env['FOO']`, `import.meta.env.VITE_FOO`, `const { FOO } = process.env`, and `defineEnv({ FOO: ... })` across your codebase (skipping lines marked with `// env-doctor-ignore` or `// envdoc-ignore`):
 
 ```bash
 # Preview keys that would be added:
@@ -152,7 +166,17 @@ pnpm exec node-env-doctor sync --dry-run
 pnpm exec node-env-doctor sync
 ```
 
-### 3. Fix missing `.gitignore` rules
+### 3. Diff two `.env` files safely (masked by default)
+
+```bash
+# Compare .env.example vs .env (default):
+pnpm exec node-env-doctor diff
+
+# Compare staging vs production with CI exit code on drift:
+pnpm exec node-env-doctor diff .env.staging .env.production --fail-on-diff
+```
+
+### 4. Fix missing `.gitignore` rules
 
 ```bash
 pnpm exec node-env-doctor --fix
@@ -164,7 +188,8 @@ pnpm exec node-env-doctor --fix
 {
   "scripts": {
     "env:check": "node-env-doctor . --fail-on high",
-    "env:sync": "node-env-doctor sync"
+    "env:sync": "node-env-doctor sync",
+    "env:diff": "node-env-doctor diff .env.example .env"
   }
 }
 ```
@@ -210,14 +235,41 @@ Findings: 3 total (0 critical, 2 high, 0 medium, 1 low)
 | `env.url(opts?)` | `string` | Validates via `new URL()`; optional `protocols` allowlist (`['https:']`) |
 | `env.enum(values, opts?)` | `TValues[number]` | Enforces one of the literal string values |
 | `env.json<T>(opts?)` | `T` | Parses JSON payload safely |
+| `env.list(opts?)` | `readonly string[]` | Parses delimited lists (`separator`, `min`, `max`, `unique`, `trim`, `allowEmptyItems`, `default`) |
+| `env.duration(opts?)` | `number` | Parses `ms`, `s`, `m`, `h`, `d`, `w` (or plain ms) into milliseconds (`min`, `max`, `default`) |
+| `env.custom<T>(fn, opts?)` | `T` | Custom parser `(raw, key) => FieldParseResult<T>` with optional `kind`, `isSecret`, `default` |
 
-Every validator also supports chaining **`.optional()`** and **`.default(value)`**:
+Every validator supports fluent chaining with **`.optional()`**, **`.default(value)`**, **`.refine(predicate, message)`**, and **`.transform(mapper)`**:
 
 ```ts
 const schema = {
   LOG_LEVEL: env.enum(['debug', 'info', 'warn', 'error']).default('info'),
   WEBHOOK_URL: env.url().optional(),
+  API_HOST: env.str().transform((s) => s.trim().toLowerCase()),
+  EVEN_WORKERS: env.num({ int: true }).refine((n) => n % 2 === 0, 'Must be even'),
 };
+```
+
+---
+
+## Layered `.env` Cascade & Variable Expansion
+
+Use `loadDotEnvChain()` (or `defineEnv(schema, { envCascade: true })`) to load files in standard precedence order (lowest to highest):
+
+1. `.env`
+2. `.env.<NODE_ENV>`
+3. `.env.local`
+4. `.env.<NODE_ENV>.local`
+
+Variable expansion (`expand: true`) supports `${VAR}`, `$VAR`, `${VAR:-fallback}`, `${VAR-fallback}`, escaped `\$`, and preserves single-quoted literals (`'${LITERAL}'`):
+
+```ts
+import { loadDotEnvChain } from 'node-env-doctor';
+
+loadDotEnvChain({
+  nodeEnv: process.env.NODE_ENV,
+  expand: true,
+});
 ```
 
 ---
@@ -226,12 +278,31 @@ const schema = {
 
 | Rule ID | Severity | What It Checks | Remediation |
 | :--- | :--- | :--- | :--- |
-| `ENV001` | `high` | Variable referenced in code (`process.env.*` / `import.meta.env.*`) is missing from `.env.example`. | `node-env-doctor sync` |
+| `ENV001` | `high` | Variable referenced in code (`process.env.*` / `import.meta.env.*` / `defineEnv`) is missing from `.env.example`. | `node-env-doctor sync` |
 | `ENV002` | `medium` | Variable listed in `.env.example` is missing from local `.env`. | Add key to `.env` |
 | `ENV003` | `low` | Unused variable declared in `.env.example` but never referenced in code. | Clean up `.env.example` |
-| `ENV004` | `critical` | Real secret/token pattern detected inside `.env.example` or inside an unignored `.env`. | Rotate key / ignore `.env` |
+| `ENV004` | `critical` | Real secret/token or non-placeholder DB credential detected inside `.env.example` or inside an unignored `.env`. | Rotate key / ignore `.env` |
 | `ENV005` | `high` | `.gitignore` does not exclude `.env` / `.env*.local` files. | `node-env-doctor --fix` |
 | `ENV006` | `medium` | Secret-named variable (`SECRET`, `PASSWORD`, `PRIVATE`, `SERVICE_ROLE`) uses a public client prefix (`NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_`, `REACT_APP_`). | Remove public prefix |
+| `ENV007` | `medium` | Duplicate key defined multiple times in `.env` or `.env.example`. | Remove duplicate entry |
+| `ENV008` | `medium` | Empty value (`KEY=`) in local `.env` for a key used in code or `.env.example`. | Set value or remove if optional |
+
+---
+
+## Configuration File (`.envdoctorrc.json`)
+
+Add an optional `.envdoctorrc.json` (or `env-doctor.config.json`, or `"envDoctor"` in `package.json`) at your repository root:
+
+```json
+{
+  "ignorePaths": ["scripts/legacy", "fixtures"],
+  "ignoreKeys": ["INTERNAL_BUILD_ID"],
+  "ignoreRules": ["ENV003"],
+  "envFile": ".env",
+  "exampleFile": ".env.example",
+  "failOn": "high"
+}
+```
 
 ---
 
@@ -272,19 +343,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: pnpm dlx node-env-doctor . --fail-on high
+      - run: pnpm dlx node-env-doctor . --format github --fail-on high
 ```
 
 ---
 
 ## Programmatic API
 
-- **`defineEnv(schema, options?)`** — Validates `process.env` (or `options.source`), optionally calls `loadDotEnv`, throws `EnvValidationError` on invalid keys, and returns `Object.freeze(parsed)`.
+- **`defineEnv(schema, options?)`** — Validates `process.env` (or `options.source`), optionally calls `loadDotEnv` or `loadDotEnvChain`, throws `EnvValidationError` on invalid keys, and returns `Object.freeze(parsed)`.
 - **`getSafeEnvSummary(schema, config)`** / **`maskSecretValue(val)`** — Masks `env.secret()` values.
-- **`loadDotEnv(options?)`** / **`parseDotEnv(content)`** — Lightweight `.env` loader & parser (`export KEY=VAL`, quotes, `\n` escapes).
-- **`auditEnvProject({ rootDir, ignorePaths?, ignoreKeys? })`** — Returns `EnvAuditReport` with `findings` and `summary` (`score` 0–100, `grade` A–F).
-- **`syncEnvExample({ rootDir, dryRun? })`** — Generates/updates `.env.example` from code AST references.
-- **`scanCodeEnvReferences(rootDir)`** — Extracts all `process.env` and `import.meta.env` locations via TypeScript AST.
+- **`loadDotEnv(options?)`** / **`loadDotEnvChain(options?)`** / **`parseDotEnv(content, options?)`** / **`parseDotEnvEntries(content, options?)`** — Lightweight `.env` loader, cascade loader, and parser with `${VAR}` expansion and duplicate tracking.
+- **`auditEnvProject(options)`** / **`loadAuditConfig(rootDir)`** — Returns `EnvAuditReport` with `findings` and `summary` (`score` 0–100, `grade` A–F).
+- **`diffEnvFiles(options)`** — Compares two `.env` files and reports `onlyInLeft`, `onlyInRight`, and masked `different` values.
+- **`syncEnvExample(options)`** — Generates/updates `.env.example` from code AST references.
+- **`scanCodeEnvReferences(rootDir, ignorePaths?)`** — Extracts `process.env`, `import.meta.env`, and `defineEnv` locations via TypeScript AST.
+- **`formatAuditPretty`**, **`formatAuditJson`**, **`formatAuditGithub`**, **`formatDiffPretty`**, **`formatDiffJson`** — Output formatters for terminal, JSON, and GitHub Actions.
 
 ---
 

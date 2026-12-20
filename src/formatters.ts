@@ -1,4 +1,4 @@
-import type { EnvAuditReport, Severity } from './types.js';
+import type { EnvAuditReport, EnvDiffReport, Severity } from './types.js';
 
 const ANSI = {
   reset: '\x1b[0m',
@@ -29,6 +29,26 @@ function severityColor(severity: Severity): string {
   }
 }
 
+function githubAnnotationLevel(severity: Severity): string {
+  switch (severity) {
+    case 'critical':
+    case 'high':
+      return 'error';
+    case 'medium':
+      return 'warning';
+    case 'low':
+      return 'notice';
+  }
+}
+
+function escapeGithubData(value: string): string {
+  return value.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+}
+
+function escapeGithubProperty(value: string): string {
+  return escapeGithubData(value).replace(/:/g, '%3A').replace(/,/g, '%2C');
+}
+
 /** Formats an `EnvAuditReport` as colored human-readable terminal output. */
 export function formatAuditPretty(
   report: EnvAuditReport,
@@ -49,7 +69,11 @@ export function formatAuditPretty(
   if (findings.length === 0) {
     lines.push(
       '',
-      colorize('  ✓ Environment files and code references are healthy and in sync.', ANSI.green, useColor),
+      colorize(
+        '  ✓ Environment files and code references are healthy and in sync.',
+        ANSI.green,
+        useColor
+      ),
       ''
     );
     return lines.join('\n');
@@ -89,4 +113,74 @@ export function formatAuditJson(report: EnvAuditReport): string {
     })),
   };
   return JSON.stringify(serializable, null, 2);
+}
+
+/** Formats an `EnvAuditReport` as GitHub Actions workflow annotations. */
+export function formatAuditGithub(report: EnvAuditReport): string {
+  if (report.findings.length === 0) {
+    return '';
+  }
+
+  return report.findings
+    .map((f) => {
+      const level = githubAnnotationLevel(f.severity);
+      const file = escapeGithubProperty(f.filePath);
+      const title = escapeGithubProperty(`${f.ruleId} ${f.title}`);
+      const body = escapeGithubData(`${f.message} Fix: ${f.recommendation}`);
+      return `::${level} file=${file},line=${f.line},title=${title}::${body}`;
+    })
+    .join('\n');
+}
+
+/** Formats an `EnvDiffReport` as colored human-readable terminal output. */
+export function formatDiffPretty(
+  report: EnvDiffReport,
+  useColor: boolean = true
+): string {
+  const lines: string[] = [
+    '',
+    `${colorize('node-env-doctor diff', ANSI.bold, useColor)}  ${colorize(`${report.leftFile} ↔ ${report.rightFile}`, ANSI.gray, useColor)}`,
+    colorize('─'.repeat(64), ANSI.gray, useColor),
+    `Matching keys: ${report.sameCount} | Only in ${report.leftFile}: ${report.onlyInLeft.length} | Only in ${report.rightFile}: ${report.onlyInRight.length} | Changed: ${report.different.length}`,
+  ];
+
+  if (!report.hasDrift) {
+    lines.push(
+      '',
+      colorize('  ✓ Env files have identical keys and values.', ANSI.green, useColor),
+      ''
+    );
+    return lines.join('\n');
+  }
+
+  if (report.onlyInLeft.length > 0) {
+    lines.push('', colorize(`  Missing in ${report.rightFile}:`, ANSI.red, useColor));
+    for (const key of report.onlyInLeft) {
+      lines.push(`    - ${key}`);
+    }
+  }
+
+  if (report.onlyInRight.length > 0) {
+    lines.push('', colorize(`  Extra in ${report.rightFile}:`, ANSI.cyan, useColor));
+    for (const key of report.onlyInRight) {
+      lines.push(`    + ${key}`);
+    }
+  }
+
+  if (report.different.length > 0) {
+    lines.push('', colorize('  Different values:', ANSI.yellow, useColor));
+    for (const change of report.different) {
+      lines.push(
+        `    ~ ${change.key}: ${colorize(change.leftValue, ANSI.dim, useColor)} -> ${colorize(change.rightValue, ANSI.bold, useColor)}`
+      );
+    }
+  }
+
+  lines.push('');
+  return lines.join('\n');
+}
+
+/** Formats an `EnvDiffReport` as JSON. */
+export function formatDiffJson(report: EnvDiffReport): string {
+  return JSON.stringify(report, null, 2);
 }
